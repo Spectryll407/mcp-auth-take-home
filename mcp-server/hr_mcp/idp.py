@@ -13,6 +13,9 @@ from hr_mcp.config import Settings
 
 log = logging.getLogger(__name__)
 
+DEFAULT_EXPIRES_IN = 300
+CLOCK_SKEW_SECONDS = 60
+
 
 class IdpError(Exception):
     pass
@@ -97,8 +100,10 @@ class IdpClient:
         issuer = self._settings.oidc_issuer.rstrip("/")
         url = self._internal(f"{issuer}/.well-known/openid-configuration")
         response = await self._send("GET", url)
-        if response.status_code != 200:
+        if response.status_code >= 500:
             raise IdpUnavailable(f"discovery failed with HTTP {response.status_code}")
+        if response.status_code != 200:
+            raise IdpMisconfigured(f"discovery failed with HTTP {response.status_code}; check OIDC_ISSUER")
         meta = response.json()
         if meta.get("issuer") != issuer:
             raise IdpMisconfigured("discovery issuer does not match OIDC_ISSUER")
@@ -144,7 +149,10 @@ class IdpClient:
 
     async def refresh(self, refresh_token: str) -> TokenSet:
         body = await self._token_request({"grant_type": "refresh_token", "refresh_token": refresh_token})
-        return self._token_set(body)
+        tokens = self._token_set(body)
+        if not tokens.refresh_token:
+            tokens.refresh_token = refresh_token
+        return tokens
 
     async def revoke(self, refresh_token: str) -> None:
         endpoints = await self._discover()
@@ -185,7 +193,7 @@ class IdpClient:
         return TokenSet(
             access_token=body["access_token"],
             refresh_token=body.get("refresh_token"),
-            expires_at=time.time() + int(body.get("expires_in", 0)),
+            expires_at=time.time() + int(body.get("expires_in") or DEFAULT_EXPIRES_IN),
             scope=body.get("scope", ""),
         )
 
@@ -199,6 +207,7 @@ class IdpClient:
                 id_token, key, algorithms=["RS256"],
                 audience=self._settings.oidc_client_id,
                 issuer=self._settings.oidc_issuer.rstrip("/"),
+                leeway=CLOCK_SKEW_SECONDS,
                 options={"require": ["exp", "iat", "iss", "aud", "sub"]},
             )
         except jwt.PyJWTError as exc:
@@ -208,17 +217,22 @@ class IdpClient:
         return UserIdentity(subject=claims["sub"], email=claims.get("email"), name=claims.get("name"))
 
     async def _signing_key(self, kid: str | None):
-        for attempt in range(2):
-            if self._jwks is None or attempt == 1:
-                endpoints = await self._discover()
-                response = await self._send("GET", endpoints.jwks)
-                if response.status_code != 200:
-                    raise IdpUnavailable(f"JWKS fetch failed with HTTP {response.status_code}")
-                self._jwks = jwt.PyJWKSet.from_dict(response.json())
-            for key in self._jwks.keys:
-                if key.key_id == kid:
-                    return key.key
+        if key := self._cached_key(kid):
+            return key
+        endpoints = await self._discover()
+        response = await self._send("GET", endpoints.jwks)
+        if response.status_code != 200:
+            raise IdpUnavailable(f"JWKS fetch failed with HTTP {response.status_code}")
+        self._jwks = jwt.PyJWKSet.from_dict(response.json())
+        if key := self._cached_key(kid):
+            return key
         raise jwt.InvalidKeyError("signing key not found")
+
+    def _cached_key(self, kid: str | None):
+        for key in self._jwks.keys if self._jwks else []:
+            if key.key_id == kid:
+                return key.key
+        return None
 
 
 def _retry_after(response: httpx.Response) -> int:

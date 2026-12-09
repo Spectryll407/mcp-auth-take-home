@@ -61,7 +61,10 @@ class Pkce:
 
     @classmethod
     def new(cls) -> "Pkce":
-        verifier = secrets.token_urlsafe(64)
+        return cls.from_verifier(secrets.token_urlsafe(64))
+
+    @classmethod
+    def from_verifier(cls, verifier: str) -> "Pkce":
         digest = hashlib.sha256(verifier.encode()).digest()
         return cls(verifier, base64.urlsafe_b64encode(digest).rstrip(b"=").decode())
 

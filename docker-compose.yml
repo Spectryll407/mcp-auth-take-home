@@ -28,8 +28,32 @@ services:
     depends_on:
       - mock-idp
 
-  # Add your MCP server here, for example:
-  # mcp-server:
-  #   build: ./mcp-server
-  #   ports:
-  #     - "8000:8000"
+  redis:
+    image: redis:7.4-alpine
+    command: redis-server --save "" --appendonly no
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  mcp-server:
+    build: ./mcp-server
+    ports:
+      - "8000:8000"
+    environment:
+      PUBLIC_URL: http://localhost:8000
+      OIDC_ISSUER: http://localhost:8080/oauth2/default
+      OIDC_INTERNAL_BASE_URL: http://mock-idp:8080
+      OIDC_CLIENT_ID: mcp-hr-server
+      OIDC_CLIENT_SECRET: local-dev-secret-not-for-production
+      HR_API_URL: http://hr-api:8081
+      REDIS_URL: redis://redis:6379/0
+      TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:-ZGV2LW9ubHkta2V5LWRvLW5vdC11c2UtaW4tcHJvZCE=}
+    depends_on:
+      mock-idp:
+        condition: service_started
+      hr-api:
+        condition: service_started
+      redis:
+        condition: service_healthy

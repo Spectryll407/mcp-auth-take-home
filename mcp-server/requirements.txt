@@ -1,0 +1,6 @@
+mcp==2.3.0
+httpx==0.29.0
+redis==8.2.0
+cryptography==51.0.1
+pydantic-settings==2.16.4
+uvicorn==0.56.0

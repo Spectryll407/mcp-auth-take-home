@@ -3,12 +3,21 @@ from urllib.parse import urlsplit
 
 from starlette.responses import HTMLResponse
 
-SECURITY_HEADERS = {
-    "X-Frame-Options": "DENY",
-    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
-    "Cache-Control": "no-store",
-    "Referrer-Policy": "no-referrer",
-}
+
+def _security_headers(form_targets: tuple[str, ...] = ()) -> dict:
+    form_action = " ".join(("'self'", *form_targets))
+    return {
+        "X-Frame-Options": "DENY",
+        "Content-Security-Policy": f"default-src 'none'; style-src 'unsafe-inline'; form-action {form_action}; frame-ancestors 'none'",
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+    }
+
+
+def origin(url: str) -> str:
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}"
+
 
 _STYLE = """body{font-family:system-ui,sans-serif;max-width:440px;margin:80px auto;padding:0 16px;color:#1b2030}
 h1{font-size:1.4rem}.box{border:1px solid #c9cede;border-radius:10px;padding:16px;margin:16px 0}
@@ -16,16 +25,16 @@ button{font-size:1rem;padding:8px 18px;border-radius:6px;border:1px solid #1b203
 .allow{background:#1b2030;color:#fff}code{background:#eef0f6;padding:1px 4px;border-radius:4px}"""
 
 
-def _page(title: str, body: str, status: int = 200) -> HTMLResponse:
+def _page(title: str, body: str, status: int = 200, form_targets: tuple[str, ...] = ()) -> HTMLResponse:
     return HTMLResponse(
         f"<!doctype html><html><head><meta charset='utf-8'><title>{html.escape(title)}</title>"
         f"<style>{_STYLE}</style></head><body>{body}</body></html>",
         status_code=status,
-        headers=SECURITY_HEADERS,
+        headers=_security_headers(form_targets),
     )
 
 
-def consent_page(request_id: str, csrf: str, client_name: str, redirect_uri: str) -> HTMLResponse:
+def consent_page(request_id: str, csrf: str, client_name: str, redirect_uri: str, idp_login_url: str) -> HTMLResponse:
     target = urlsplit(redirect_uri)
     return _page("Allow access to HR", f"""
 <h1>Allow access to the HR system?</h1>
@@ -40,7 +49,7 @@ read your HR records and request time off.</p>
 <input type="hidden" name="csrf" value="{html.escape(csrf)}">
 <button class="allow" name="decision" value="allow" type="submit">Allow</button>
 <button name="decision" value="deny" type="submit">Deny</button>
-</form>""")
+</form>""", form_targets=(origin(idp_login_url), origin(redirect_uri)))
 
 
 def error_page(message: str, status: int) -> HTMLResponse:

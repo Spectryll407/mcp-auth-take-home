@@ -76,7 +76,7 @@ async def show_consent(request: Request) -> Response:
     except LoginError as exc:
         return error_page(str(exc), exc.status)
     csrf = secrets.token_urlsafe(32)
-    response = consent_page(pending.id, csrf, pending.client_name, pending.redirect_uri)
+    response = consent_page(pending.id, csrf, pending.client_name, pending.redirect_uri, settings.oidc_issuer)
     response.set_cookie(CSRF_COOKIE, csrf, httponly=True, samesite="strict", path="/oauth/consent", max_age=600)
     return response
 
@@ -94,9 +94,7 @@ async def submit_consent(request: Request) -> Response:
             target = await provider.deny(str(form.get("request", "")))
     except LoginError as exc:
         return error_page(str(exc), exc.status)
-    response = RedirectResponse(target, status_code=303)
-    response.delete_cookie(CSRF_COOKIE, path="/oauth/consent")
-    return response
+    return RedirectResponse(target, status_code=303)
 
 
 @mcp.custom_route("/oauth/callback", methods=["GET"])

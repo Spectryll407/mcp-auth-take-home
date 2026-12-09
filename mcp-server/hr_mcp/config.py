@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     idp_timeout_seconds: float = 15.0
     hr_api_timeout_seconds: float = 10.0
     refresh_margin_seconds: int = 60
+    refresh_lock_seconds: float = 30.0
+    refresh_wait_seconds: float = 20.0
+    session_store_ttl_seconds: int = 7 * 24 * 3600
     mcp_token_ttl_seconds: int = 3600
 
     log_level: str = "INFO"

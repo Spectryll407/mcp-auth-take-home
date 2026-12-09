@@ -1,0 +1,35 @@
+services:
+  mock-idp:
+    build: ./services
+    command: uvicorn mock_idp:app --host 0.0.0.0 --port 8080
+    ports:
+      - "8080:8080"
+    environment:
+      IDP_PUBLIC_URL: http://localhost:8080
+      CLIENT_ID: mcp-hr-server
+      CLIENT_SECRET: local-dev-secret-not-for-production
+      # Exact-match list (comma-separated). Change it to the callback URL your MCP server uses.
+      REDIRECT_URIS: ${REDIRECT_URIS:-http://localhost:8000/oauth/callback}
+      TOKEN_AUDIENCE: api://hr-api
+      USER_PASSWORD: Passw0rd!
+      ACCESS_TOKEN_TTL_SECONDS: ${ACCESS_TOKEN_TTL_SECONDS:-1800}
+      SESSION_LIFETIME_SECONDS: 86400
+      TOKEN_RATE_LIMIT_PER_MINUTE: 30
+
+  hr-api:
+    build: ./services
+    command: uvicorn hr_api:app --host 0.0.0.0 --port 8081
+    ports:
+      - "8081:8081"
+    environment:
+      EXPECTED_ISSUER: http://localhost:8080/oauth2/default
+      EXPECTED_AUDIENCE: api://hr-api
+      JWKS_URL: http://mock-idp:8080/oauth2/default/v1/keys
+    depends_on:
+      - mock-idp
+
+  # Add your MCP server here, for example:
+  # mcp-server:
+  #   build: ./mcp-server
+  #   ports:
+  #     - "8000:8000"

@@ -72,7 +72,9 @@ async def test_fresh_token_is_used_without_calling_idp(manager, idp):
 
 
 async def test_token_close_to_expiry_is_refreshed_and_rotation_is_saved(manager, idp):
-    session = await signed_in(manager, expires_in=30)
+    session = await signed_in(manager, expires_in=1800)
+    session.expires_at = time.time() + 30
+    await manager._store.save(session)
 
     assert await manager.access_token(session.user_id) == "AT-1"
     stored = await manager.get_session(session.user_id)
@@ -190,3 +192,12 @@ async def test_sign_out_deletes_and_revokes(manager, idp):
 
     assert await manager.get_session(session.user_id) is None
     assert idp.revoked == ["RT-x"]
+
+
+async def test_short_lived_tokens_are_not_refreshed_on_every_call(manager, idp):
+    session = await signed_in(manager, expires_in=60)
+
+    for _ in range(5):
+        await manager.access_token(session.user_id)
+
+    assert idp.refresh_calls == 0

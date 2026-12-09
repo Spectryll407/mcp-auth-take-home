@@ -29,6 +29,7 @@ class UserSession:
     expires_at: float
     scope: str
     created_at: float
+    token_lifetime: float = 0.0
 
 
 def user_id_for(issuer: str, subject: str) -> str:
@@ -84,6 +85,7 @@ class TokenManager:
             expires_at=tokens.expires_at,
             scope=tokens.scope,
             created_at=time.time(),
+            token_lifetime=tokens.expires_at - time.time(),
         )
         async with self._lock(session.user_id):
             previous = await self._store.get(session.user_id)
@@ -134,7 +136,10 @@ class TokenManager:
         return session
 
     def _fresh(self, session: UserSession) -> bool:
-        return session.expires_at - self._settings.refresh_margin_seconds > time.time()
+        margin = self._settings.refresh_margin_seconds
+        if session.token_lifetime > 0:
+            margin = min(margin, session.token_lifetime / 4)
+        return session.expires_at - margin > time.time()
 
     async def _refresh(self, session: UserSession, current_token_usable: bool = True) -> str:
         usable_until = session.expires_at if current_token_usable else 0
@@ -155,6 +160,7 @@ class TokenManager:
         session.access_token = tokens.access_token
         session.refresh_token = tokens.refresh_token or session.refresh_token
         session.expires_at = tokens.expires_at
+        session.token_lifetime = tokens.expires_at - time.time()
         session.scope = tokens.scope or session.scope
         await self._store.save(session)
         log.info("access token refreshed user=%s", session.user_id)

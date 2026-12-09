@@ -4,3 +4,4 @@ redis==8.2.0
 cryptography==51.0.1
 pydantic-settings==2.16.4
 uvicorn==0.56.0
+pyjwt[crypto]==2.10.1

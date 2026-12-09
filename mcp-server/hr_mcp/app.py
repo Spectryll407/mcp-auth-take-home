@@ -4,18 +4,31 @@ import secrets
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.mcpserver import MCPServer
 from redis.asyncio import Redis
+from redis.exceptions import RedisError
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
 from hr_mcp.config import get_settings
+from hr_mcp.hr_api import HrApiClient
 from hr_mcp.idp import IdpClient
 from hr_mcp.oauth import MCP_SCOPE, HrOAuthProvider, LoginError
 from hr_mcp.pages import consent_page, error_page
 from hr_mcp.sessions import SessionStore, TokenManager
+from hr_mcp.tools import register_tools
 
 settings = get_settings()
 logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
+
+
+class StripQueryString(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple) and len(record.args) >= 3 and isinstance(record.args[2], str):
+            record.args = (*record.args[:2], record.args[2].split("?", 1)[0], *record.args[3:])
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(StripQueryString())
 
 redis = Redis.from_url(settings.redis_url)
 idp = IdpClient(settings)
@@ -30,7 +43,11 @@ public_url = settings.public_url.rstrip("/")
 
 mcp = MCPServer(
     name="hr",
-    instructions="Tools for the company HR system. Every call runs as the signed-in user.",
+    instructions=(
+        "Tools for the company HR system. Every call runs as the signed-in user, and the HR system decides "
+        "what that user may see: regular employees see only their own records, HR staff see everyone. "
+        "Use get_my_profile to learn who the user is and today's date."
+    ),
     auth_server_provider=provider,
     auth=AuthSettings(
         issuer_url=public_url,
@@ -41,6 +58,8 @@ mcp = MCPServer(
         revocation_options=RevocationOptions(enabled=True),
     ),
 )
+
+register_tools(mcp, HrApiClient(settings, token_manager))
 
 CSRF_COOKIE = "hr_mcp_consent"
 
@@ -90,4 +109,31 @@ async def idp_callback(request: Request) -> Response:
     return RedirectResponse(target, status_code=302)
 
 
+class StorageOutageGuard:
+    def __init__(self, inner):
+        self._inner = inner
+
+    async def __call__(self, scope, receive, send):
+        started = False
+
+        async def tracking_send(message):
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self._inner(scope, receive, tracking_send)
+        except RedisError as exc:
+            logging.getLogger("hr_mcp").error("session storage unavailable (%s)", type(exc).__name__)
+            if started or scope["type"] != "http":
+                raise
+            await JSONResponse(
+                {"error": "temporarily_unavailable", "error_description": "Session storage is unavailable. Try again shortly."},
+                status_code=503,
+                headers={"Retry-After": "10"},
+            )(scope, receive, send)
+
+
 app = mcp.streamable_http_app(host="0.0.0.0")
+app.add_middleware(StorageOutageGuard)
